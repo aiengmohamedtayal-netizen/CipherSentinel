@@ -18,6 +18,9 @@ import {
   FileCode,
   ArrowRight,
   ShieldAlert,
+  Database,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { useSessionActivity } from '../../context/SessionContext';
 import { EncryptedRecord } from '../../types';
@@ -29,7 +32,11 @@ export const SecureVaultPage: React.FC = () => {
     vaultRecords,
     deleteVaultRecord,
     updateVaultRecord,
+    importVaultRecords,
+    clearPersistedVault,
     activeRsaKey,
+    rsaKeyring,
+    storageBackend,
     incrementSessionOps,
     setActiveTab,
   } = useSessionActivity();
@@ -40,6 +47,7 @@ export const SecureVaultPage: React.FC = () => {
   const [decryptedPlaintextMap, setDecryptedPlaintextMap] = useState<Record<string, string>>({});
   const [decryptionErrorMap, setDecryptionErrorMap] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [vaultStatusBanner, setVaultStatusBanner] = useState<string | null>(null);
 
   // Filter records
   const filteredRecords = vaultRecords.filter((record) => {
@@ -56,12 +64,16 @@ export const SecureVaultPage: React.FC = () => {
   const handleDecryptRecord = async (record: EncryptedRecord) => {
     try {
       setDecryptionErrorMap((prev) => ({ ...prev, [record.record_id]: '' }));
-      if (!activeRsaKey) throw new Error('The active RSA private key is not ready.');
-      if (record.key_id !== activeRsaKey.keyId) {
-        throw new Error('This envelope belongs to a different RSA key. The matching private key is not active in this session.');
+      const matchingKey =
+        rsaKeyring.find((k) => k.keyId === record.key_id) ??
+        (activeRsaKey?.keyId === record.key_id ? activeRsaKey : null);
+      if (!matchingKey) {
+        throw new Error(
+          'Matching RSA private key is not in your keyring. Import the encrypted private key JSON in Key Manager to decrypt this envelope.'
+        );
       }
 
-      const res = await decryptEncryptedEnvelope(record, activeRsaKey.privateKeyPem);
+      const res = await decryptEncryptedEnvelope(record, matchingKey.privateKeyPem);
       let displayText = res.plaintext;
       try {
         const parsed: unknown = JSON.parse(res.plaintext);
@@ -114,6 +126,39 @@ export const SecureVaultPage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const handleExportVaultJson = () => {
+    const blob = new Blob([JSON.stringify(vaultRecords, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ciphersentinel-vault-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportVaultJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      const recordsArray = Array.isArray(parsed) ? parsed : [parsed];
+      const importedCount = importVaultRecords(recordsArray);
+      setVaultStatusBanner(
+        importedCount > 0
+          ? t('Imported {{count}} encrypted envelope(s) into persistent storage.', {
+              count: formatNumber(importedCount),
+            })
+          : t('No new valid encrypted envelopes were found in the uploaded file.')
+      );
+    } catch {
+      setVaultStatusBanner(t('Unable to parse the selected vault backup file.'));
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-16">
       {/* Header */}
@@ -123,35 +168,85 @@ export const SecureVaultPage: React.FC = () => {
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase tracking-wider bg-[#1F2B1D]/10 dark:bg-white/10 text-[#1F2B1D] dark:text-[#F4EFE6]">
               {t("Encrypted Envelope Storage")}</span>
             <span className="text-xs font-mono text-[#657351] dark:text-[#A3B59E]">
-              {t("Session-Only Records")}</span>
+              {t('{{backend}} Persistent Storage', { backend: storageBackend })}</span>
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
-            {t("Secure Message Vault (Session Storage)")}</h1>
+            {t("Secure Message Vault")}</h1>
           <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Inspect versioned cryptographic envelopes. Message content stays inside authenticated ciphertext; records remain in React memory only and are lost when this tab is refreshed or closed.")}</p>
+            {t("Inspect versioned cryptographic envelopes. Encrypted records persist locally in IndexedDB across browser refreshes; decrypted plaintext stays in active memory only.")}</p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('hybrid')}
-          className="px-4 py-2.5 rounded-full text-xs font-medium bg-[#1F2B1D] dark:bg-[#384E36] text-white hover:bg-[#2c402a] transition-all flex items-center gap-2 shadow-xs cursor-pointer self-start md:self-end"
-        >
-          <Lock className="w-3.5 h-3.5" />
-          <span>{t("Encrypt New Message")}</span>
-          <ArrowRight className="w-3 h-3 rtl-mirror" />
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
+          <button
+            type="button"
+            onClick={handleExportVaultJson}
+            disabled={vaultRecords.length === 0}
+            className="px-3.5 py-2.5 rounded-full text-xs font-medium bg-white dark:bg-[#1A2619] border border-[#243324]/15 dark:border-white/15 text-[#1F2B1D] dark:text-[#F4EFE6] hover:bg-[#F5F2EB] dark:hover:bg-[#233522] transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{t("Export Vault")}</span>
+          </button>
+
+          <label className="px-3.5 py-2.5 rounded-full text-xs font-medium bg-white dark:bg-[#1A2619] border border-[#243324]/15 dark:border-white/15 text-[#1F2B1D] dark:text-[#F4EFE6] hover:bg-[#F5F2EB] dark:hover:bg-[#233522] transition-all flex items-center gap-1.5 cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
+            <span>{t("Import Vault")}</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportVaultJson}
+              className="hidden"
+            />
+          </label>
+
+          {vaultRecords.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                clearPersistedVault();
+                setDecryptedPlaintextMap({});
+              }}
+              className="px-3.5 py-2.5 rounded-full text-xs font-medium bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{t("Clear Vault")}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('hybrid')}
+            className="px-4 py-2.5 rounded-full text-xs font-medium bg-[#1F2B1D] dark:bg-[#384E36] text-white hover:bg-[#2c402a] transition-all flex items-center gap-2 shadow-xs cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>{t("Encrypt New Message")}</span>
+            <ArrowRight className="w-3 h-3 rtl-mirror" />
+          </button>
+        </div>
       </div>
 
-      {/* Session-Only Volatile Storage Notice Banner */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 flex items-start gap-3 text-xs leading-relaxed">
-        <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+      {/* Persistent IndexedDB Storage Notice Banner */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-950 dark:text-emerald-200 flex items-start gap-3 text-xs leading-relaxed">
+        <Database className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
         <div className="space-y-1">
           <strong className="font-semibold block text-sm">
-            {t("Session-Only Volatile Memory Storage Notice")}</strong>
+            {t("Persistent Local Database Storage (IndexedDB)")}</strong>
           <p>
-            {t("The Secure Message Vault operates exclusively in transient browser memory (React state). It does not write records to localStorage, cookies, or disk. User-created records disappear when the page is refreshed or closed. Decrypted plaintext is shown only after RSA key unwrap and AES-GCM authentication succeed.")}</p>
+            {t("Encrypted envelopes and your RSA keyring persist locally in your browser's IndexedDB database across refreshes. Only authenticated ciphertext, wrapped DEKs, nonces, and tags are saved—decrypted plaintext is never persisted to disk and appears only after RSA unwrap and AES-GCM verification succeed.")}</p>
         </div>
       </div>
+
+      {vaultStatusBanner && (
+        <div className="p-3.5 rounded-2xl bg-[#F5F2EB] dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10 text-xs text-[#1F2B1D] dark:text-[#F4EFE6] font-mono flex items-center justify-between gap-2">
+          <span>{vaultStatusBanner}</span>
+          <button
+            type="button"
+            onClick={() => setVaultStatusBanner(null)}
+            className="text-[#657351] hover:underline cursor-pointer"
+          >
+            {t("Dismiss")}
+          </button>
+        </div>
+      )}
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">

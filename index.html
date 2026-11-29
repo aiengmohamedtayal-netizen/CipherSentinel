@@ -5,9 +5,85 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CipherSentinel — AI-Assisted Secure Message Protection System</title>
     <meta name="description" content="Frontend-only security education web application with local phishing analysis, AES-256-GCM and RSA-OAEP hybrid encryption, and SHA-256 integrity tools." />
+    <style>
+      /* ── Instant splash screen — shown before React mounts ── */
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        background: #FBF9F5;
+        z-index: 9999;
+        transition: opacity 0.4s ease, visibility 0.4s ease;
+      }
+      @media (prefers-color-scheme: dark) {
+        #app-splash { background: #131D12; }
+        #splash-title { color: #F4EFE6; }
+        #splash-sub   { color: #A3B89A; }
+      }
+      #splash-logo {
+        width: 56px; height: 56px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, #4A7C59 0%, #2d5a3d 100%);
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 4px 24px rgba(74,124,89,0.35);
+      }
+      #splash-logo svg { width: 32px; height: 32px; }
+      #splash-title {
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em;
+        color: #243324; margin: 0;
+      }
+      #splash-sub {
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 0.85rem; color: #6B8F71; margin: -12px 0 0;
+      }
+      #splash-spinner {
+        width: 36px; height: 36px;
+        border: 3px solid #D8E8D0;
+        border-top-color: #4A7C59;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      #app-splash.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    </style>
   </head>
   <body class="bg-[#FBF9F5] text-[#243324] overflow-x-hidden min-h-screen">
+
+    <!-- Instant splash: visible immediately, removed once React mounts -->
+    <div id="app-splash">
+      <div id="splash-logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+      </div>
+      <p id="splash-title">CipherSentinel</p>
+      <p id="splash-sub">AI-Assisted Secure Message Protection</p>
+      <div id="splash-spinner"></div>
+    </div>
+
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+
+    <!-- Hide splash as soon as React's root div has content -->
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        var splash = document.getElementById('app-splash');
+        if (!root || !splash) return;
+        var observer = new MutationObserver(function () {
+          if (root.firstChild) {
+            splash.classList.add('hidden');
+            setTimeout(function () { splash.remove(); }, 450);
+            observer.disconnect();
+          }
+        });
+        observer.observe(root, { childList: true });
+      })();
+    </script>
   </body>
 </html>

@@ -57,6 +57,7 @@ import {
   generateRandomAesKey,
   generateGcmNonce,
   bytesToBase64,
+  base64ToBytes,
 } from '../../utils/crypto';
 
 interface AlgoOption {
@@ -449,8 +450,15 @@ export const CryptoLabPage: React.FC = () => {
 
         if (operationMode === 'wrap') {
           // Wrap symmetric key
-          const keyToWrap = inputText.trim() || aesKeyInput.trim();
+          // RSA-OAEP wraps the AES DEK, not the plaintext message. The message
+          // field is still visible in the shared lab layout, so always prefer
+          // the dedicated DEK field when it contains a value.
+          const keyToWrap = aesKeyInput.trim() || inputText.trim();
           if (!keyToWrap) throw new Error('Enter an AES DEK (Base64) to wrap.');
+          const dekBytes = base64ToBytes(keyToWrap);
+          if (dekBytes.byteLength !== 32) {
+            throw new Error('AES DEK must be a valid Base64-encoded 256-bit key (exactly 32 bytes).');
+          }
           const wrapped = await wrapAesKeyWithRsa(keyToWrap, activeRsaKey.publicKeyPem);
           setOutputText(wrapped);
           setStatusMessage(`AES DEK successfully wrapped with RSA-OAEP public key (${activeRsaKey.publicKeyFingerprint}).`);

@@ -18,21 +18,31 @@ import {
   Info,
   CheckCircle2,
   FileCode,
+  Upload,
+  Database,
+  Trash2,
 } from 'lucide-react';
 import { useSessionActivity } from '../../context/SessionContext';
 import {
   exportEncryptedPrivateKey,
   importEncryptedPrivateKey,
+  importEncryptedPrivateKeyToKeyPair,
   EncryptedPrivateKeyEnvelope,
 } from '../../utils/crypto';
 
 export const KeyManagerPage: React.FC = () => {
-  const { t, localizeError } = useLanguage();
+  const { t, formatNumber, localizeError } = useLanguage();
   const {
     activeRsaKey,
+    rsaKeyring,
+    selectRsaKey,
+    importRsaKeyPair,
+    removeRsaKey,
     generateNewRsaKey,
     activeAesKeyB64,
     generateNewAesKey,
+    resetAllPersistedData,
+    storageBackend,
     incrementSessionOps,
     setActiveTab,
   } = useSessionActivity();
@@ -50,6 +60,13 @@ export const KeyManagerPage: React.FC = () => {
   const [testPassphrase, setTestPassphrase] = useState<string>('');
   const [testDecryptVerified, setTestDecryptVerified] = useState<boolean>(false);
   const [testDecryptError, setTestDecryptError] = useState<string | null>(null);
+
+  // Encrypted Private Key Import & Recovery State
+  const [importJsonText, setImportJsonText] = useState<string>('');
+  const [importPassphrase, setImportPassphrase] = useState<string>('');
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccessMessage, setImportSuccessMessage] = useState<string | null>(null);
 
   const handleCopy = (text: string, section: string) => {
     navigator.clipboard.writeText(text);
@@ -135,6 +152,56 @@ export const KeyManagerPage: React.FC = () => {
       setTestDecryptError(err.message || 'Decryption failed closed: Incorrect passphrase.');
     } finally {
       setTestPassphrase('');
+    }
+  };
+
+  const handleUploadEncryptedKeyFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    setImportSuccessMessage(null);
+    try {
+      const content = await file.text();
+      setImportJsonText(content);
+    } catch {
+      setImportError('Unable to read the selected encrypted key file.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportEncryptedPrivateKey = async () => {
+    setImportError(null);
+    setImportSuccessMessage(null);
+    setIsImporting(true);
+    try {
+      if (!importJsonText.trim()) {
+        throw new Error('Paste an encrypted private key JSON envelope or upload a .json file.');
+      }
+      if (!importPassphrase) {
+        throw new Error('Passphrase is required to decrypt the private key.');
+      }
+
+      const restoredKeyPair = await importEncryptedPrivateKeyToKeyPair(
+        importJsonText,
+        importPassphrase
+      );
+      importRsaKeyPair(restoredKeyPair);
+      setImportSuccessMessage(
+        t('Restored RSA key {{keyId}} and added it to your persistent keyring.', {
+          keyId: restoredKeyPair.keyId,
+        })
+      );
+      setImportJsonText('');
+    } catch (err: unknown) {
+      setImportError(
+        err instanceof Error
+          ? err.message
+          : 'Private key import failed: Incorrect passphrase or invalid key envelope.'
+      );
+    } finally {
+      setIsImporting(false);
+      setImportPassphrase('');
     }
   };
 
@@ -366,6 +433,75 @@ export const KeyManagerPage: React.FC = () => {
                 )}
               </AnimatePresence>
             </div>
+
+            {/* Import & Restore Encrypted Private Key */}
+            <div className="space-y-4 pt-4 border-t border-[#243324]/10 dark:border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Upload className="w-4 h-4 text-[#1F2B1D] dark:text-[#CBD7C7]" />
+                    <label className="text-xs font-semibold uppercase tracking-wider text-[#1F2B1D] dark:text-[#F4EFE6]">
+                      {t("Import & Restore Encrypted Private Key")}</label>
+                  </div>
+                  <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
+                    {t("Upload a previously exported .json key envelope or paste its JSON below with your passphrase to restore the key pair and decrypt archived vault envelopes.")}</p>
+                </div>
+
+                <label className="px-3.5 py-2 rounded-xl text-xs font-medium bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#F4EFE6] border border-[#243324]/10 dark:border-white/10 hover:bg-[#eae5da] dark:hover:bg-[#2e422c] transition-all cursor-pointer flex items-center gap-1.5 shrink-0">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{t("Upload .json")}</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleUploadEncryptedKeyFile}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <textarea
+                rows={4}
+                value={importJsonText}
+                onChange={(e) => setImportJsonText(e.target.value)}
+                dir="ltr"
+                placeholder={t('Paste encrypted private key JSON envelope ({ "format": "PKCS#8-PBKDF2-AES256GCM-v2", ... })')}
+                className="w-full p-3.5 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 font-mono text-[11px] text-[#1F2B1D] dark:text-[#F4EFE6] focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7]"
+              />
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={importPassphrase}
+                  maxLength={256}
+                  onChange={(e) => setImportPassphrase(e.target.value)}
+                  placeholder={t("Enter passphrase to unlock imported private key...")}
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-sans focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6]"
+                />
+                <button
+                  type="button"
+                  onClick={handleImportEncryptedPrivateKey}
+                  disabled={isImporting || !importJsonText.trim() || !importPassphrase}
+                  className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#1F2B1D] dark:bg-[#384E36] text-white hover:bg-[#2c402a] transition-all cursor-pointer shadow-xs disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>{t(isImporting ? 'Restoring Key...' : 'Decrypt & Restore Key')}</span>
+                </button>
+              </div>
+
+              {importSuccessMessage && (
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-900 dark:text-emerald-200 font-mono flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>{importSuccessMessage}</span>
+                </div>
+              )}
+
+              {importError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-900 dark:text-rose-200 font-mono flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span>{localizeError(importError)}</span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -420,6 +556,86 @@ export const KeyManagerPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Persistent RSA Keyring Card */}
+          <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-[#243324]/10 dark:border-white/10 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#CBD7C7]">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-medium text-[#1F2B1D] dark:text-[#F4EFE6]">
+                    {t('Persistent RSA Keyring ({{count}})', { count: formatNumber(rsaKeyring.length) })}</h3>
+                  <span className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">
+                    {t('Storage: {{backend}} • Survives Refresh', { backend: storageBackend })}</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => resetAllPersistedData()}
+                className="text-xs font-mono text-rose-700 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
+                title={t("Clear stored vault and regenerate fresh keys")}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t("Reset All")}</span>
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-52 overflow-y-auto">
+              {rsaKeyring.map((keyItem) => {
+                const isActive = activeRsaKey?.keyId === keyItem.keyId;
+                return (
+                  <div
+                    key={keyItem.keyId}
+                    className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${
+                      isActive
+                        ? 'bg-[#F5F2EB] dark:bg-[#233522] border-[#1F2B1D]/30 dark:border-[#CBD7C7]/30'
+                        : 'bg-[#FBF9F5] dark:bg-[#131D12] border-[#243324]/10 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-[#1F2B1D] dark:text-[#F4EFE6] truncate" dir="ltr">
+                          <bdi>{keyItem.keyId}</bdi>
+                        </span>
+                        {isActive && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            {t("Active")}</span>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] text-[#657351] dark:text-[#A3B59E] block truncate" dir="ltr">
+                        <bdi>{keyItem.publicKeyFingerprint}</bdi>
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isActive && (
+                        <button
+                          type="button"
+                          onClick={() => selectRsaKey(keyItem.keyId)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#1F2B1D] dark:bg-[#384E36] text-white hover:bg-[#2c402a] cursor-pointer"
+                        >
+                          {t("Use Key")}
+                        </button>
+                      )}
+                      {rsaKeyring.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeRsaKey(keyItem.keyId)}
+                          className="p-1.5 rounded-lg text-[#657351] hover:text-rose-600 dark:text-[#A3B59E] dark:hover:text-rose-400 cursor-pointer"
+                          title={t("Remove key from keyring")}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Key Roles & Architecture Explanation Card */}
           <div className="p-6 rounded-3xl bg-[#F5F2EB] dark:bg-[#172216] border border-[#243324]/10 dark:border-white/10 space-y-4 text-xs text-[#4A5D44] dark:text-[#CBD7C7] leading-relaxed">
             <h4 className="font-semibold uppercase tracking-wider text-[#1F2B1D] dark:text-[#F4EFE6] flex items-center gap-2">
@@ -443,10 +659,10 @@ export const KeyManagerPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-900 dark:text-amber-200 text-[11px] flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-950 dark:text-emerald-200 text-[11px] flex items-start gap-2">
+              <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <span>
-                <strong>{t("Educational key handling:")}</strong> {t("Active keys and decrypted plaintext remain in browser memory for this session. The AES key is visible in this screen, and private-key export creates a passphrase-encrypted file. This UI is not production key custody; refreshing or generating a new RSA pair makes existing vault records undecryptable, and the app cannot restore them from an export.")}</span>
+                <strong>{t("Local persistence & key recovery:")}</strong> {t("Keys and encrypted vault envelopes persist locally in your browser's IndexedDB database across refreshes. All generated and imported RSA keys remain in your keyring, allowing you to decrypt older vault envelopes anytime or restore keys from encrypted .json backups.")}</span>
             </div>
           </div>
         </div>

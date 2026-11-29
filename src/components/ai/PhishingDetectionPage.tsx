@@ -1,5 +1,5 @@
 import { useLanguage } from '../../context/LanguageContext';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Cpu,
@@ -12,16 +12,27 @@ import {
   Info,
   CheckCircle2,
   RefreshCw,
+  Key,
 } from 'lucide-react';
 import { useSessionActivity } from '../../context/SessionContext';
 import { SAMPLE_PHISHING_MESSAGES } from '../../data/reportData';
 import { analyzeMessageForPhishing, PhishingAnalysis } from '../../utils/crypto';
+import { PHISHING_MODEL } from '../../data/phishing_model';
 import { PhishingSample } from '../../types';
+import {
+  LlmProxyStatus,
+  LlmPhishingResult,
+  DEFAULT_SOVEREIGN_BASE_URL,
+  DEFAULT_SOVEREIGN_MODEL,
+  checkLlmProxyStatus,
+  runLlmPhishingInspection,
+} from '../../utils/llmPhishing';
+
 
 const MAX_PHISHING_MESSAGE_LENGTH = 10_000;
 
 export const PhishingDetectionPage: React.FC = () => {
-  const { t, formatNumber } = useLanguage();
+  const { t, language, formatNumber } = useLanguage();
   const { incrementSessionOps, stageMessageForEncryption } = useSessionActivity();
 
   const initialSample = SAMPLE_PHISHING_MESSAGES[0];
@@ -32,6 +43,29 @@ export const PhishingDetectionPage: React.FC = () => {
   const [analysisResult, setAnalysisResult] = useState<PhishingAnalysis | null>(() =>
     analyzeMessageForPhishing(t(initialSample.body))
   );
+
+  // Optional SovereignEG LLM Deep Inspection state (never hardcoded)
+  const [proxyStatus, setProxyStatus] = useState<LlmProxyStatus>({
+    proxyAvailable: false,
+    localEnvConfigured: false,
+    baseUrl: DEFAULT_SOVEREIGN_BASE_URL,
+    defaultModel: DEFAULT_SOVEREIGN_MODEL,
+  });
+  const [customApiKey, setCustomApiKey] = useState<string>('');
+  const [selectedLlmModel, setSelectedLlmModel] = useState<string>(DEFAULT_SOVEREIGN_MODEL);
+  const [isLlmAnalyzing, setIsLlmAnalyzing] = useState<boolean>(false);
+  const [llmResult, setLlmResult] = useState<LlmPhishingResult | null>(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
+
+  useEffect(() => {
+    checkLlmProxyStatus().then((status) => {
+      setProxyStatus(status);
+      if (status.defaultModel) {
+        setSelectedLlmModel(status.defaultModel);
+      }
+    });
+  }, []);
+
   const handleSelectSample = (sample: PhishingSample) => {
     setSelectedSample(sample);
     const localizedSubject = t(sample.subject);
@@ -41,6 +75,8 @@ export const PhishingDetectionPage: React.FC = () => {
     // Instant real inference on sample load
     const result = analyzeMessageForPhishing(localizedBody);
     setAnalysisResult(result);
+    setLlmResult(null);
+    setLlmError(null);
   };
 
   const handleRunAnalysis = () => {
@@ -52,6 +88,30 @@ export const PhishingDetectionPage: React.FC = () => {
       setIsAnalyzing(false);
       incrementSessionOps(1);
     }, 200);
+  };
+
+  const handleRunLlmDeepInspection = async () => {
+    if (!messageBody.trim()) return;
+    setLlmError(null);
+    setIsLlmAnalyzing(true);
+    try {
+      const result = await runLlmPhishingInspection({
+        subject: messageSubject,
+        body: messageBody,
+        language,
+        apiKey: customApiKey,
+        model: selectedLlmModel,
+        baseUrl: proxyStatus.baseUrl,
+      });
+      setLlmResult(result);
+      incrementSessionOps(1);
+    } catch (err: unknown) {
+      setLlmError(
+        err instanceof Error ? err.message : 'Unable to reach SovereignEG LLM inspection service.'
+      );
+    } finally {
+      setIsLlmAnalyzing(false);
+    }
   };
 
   const handleSecureAndArchive = () => {
@@ -80,7 +140,7 @@ export const PhishingDetectionPage: React.FC = () => {
 
         <div className="flex items-center gap-2 text-xs font-mono text-[#657351] dark:text-[#A3B59E] bg-[#F5F2EB] dark:bg-[#1A2619] px-3.5 py-2 rounded-xl border border-[#243324]/10 dark:border-white/10">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>{t("Model: TF-IDF-LogReg-v1.4 (In-Memory)")}</span>
+          <span>{t('Model: {{version}} (In-Memory)', { version: PHISHING_MODEL.modelVersion })}</span>
         </div>
       </div>
 
@@ -142,24 +202,116 @@ export const PhishingDetectionPage: React.FC = () => {
                 className="w-full p-4 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs sm:text-sm font-sans focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6] leading-relaxed resize-y"
               />
               <p className="text-[11px] text-[#657351] dark:text-[#A3B59E] leading-relaxed">
-                {t('Current model features recognize ASCII letters and digits only. Arabic message content has no Arabic word features and may be misclassified as low risk.')}
+                {t('Bilingual English & Arabic TF-IDF unigram/bigram features are enabled ({{features}} features across {{samples}} labeled samples).', {
+                  features: formatNumber(PHISHING_MODEL.numFeatures),
+                  samples: formatNumber(PHISHING_MODEL.trainedSamples),
+                })}
               </p>
             </div>
 
             <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
-              <button
-                type="button"
-                onClick={handleRunAnalysis}
-                disabled={isAnalyzing || !messageBody.trim()}
-                className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-[#1F2B1D] dark:bg-[#CBD7C7] text-white dark:text-[#1F2B1D] hover:bg-[#2C3E2A] dark:hover:bg-white transition-all flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
-              >
-                <Cpu className={`w-4 h-4 ${isAnalyzing ? 'animate-spin' : ''}`} />
-                <span>{t(isAnalyzing ? 'Extracting n-grams & Evaluating...' : 'Analyze Message for Phishing')}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleRunAnalysis}
+                  disabled={isAnalyzing || !messageBody.trim()}
+                  className="px-6 py-3 rounded-full text-xs sm:text-sm font-semibold bg-[#1F2B1D] dark:bg-[#CBD7C7] text-white dark:text-[#1F2B1D] hover:bg-[#2C3E2A] dark:hover:bg-white transition-all flex items-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
+                >
+                  <Cpu className={`w-4 h-4 ${isAnalyzing ? 'animate-spin' : ''}`} />
+                  <span>{t(isAnalyzing ? 'Extracting n-grams & Evaluating...' : 'Analyze Message for Phishing')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleRunLlmDeepInspection}
+                  disabled={
+                    isLlmAnalyzing ||
+                    !messageBody.trim() ||
+                    (!proxyStatus.localEnvConfigured && !customApiKey.trim())
+                  }
+                  className="px-5 py-3 rounded-full text-xs sm:text-sm font-semibold bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#F4EFE6] border border-[#243324]/15 dark:border-white/15 hover:bg-[#eae5da] dark:hover:bg-[#2e422c] transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className={`w-4 h-4 text-emerald-600 dark:text-emerald-400 ${isLlmAnalyzing ? 'animate-pulse' : ''}`} />
+                  <span>{t(isLlmAnalyzing ? 'Running Deep LLM Analysis...' : 'Deep Inspect with SovereignEG AI')}</span>
+                </button>
+              </div>
 
               <span className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">
-                {t("Zero Cloud Telemetry • Local Inference")}</span>
+                {t("Local TF-IDF (Offline) + Optional LLM")}</span>
             </div>
+          </div>
+
+          {/* Optional SovereignEG LLM Deep-Inspection Config Card */}
+          <div className="p-5 sm:p-6 rounded-3xl bg-[#F5F2EB] dark:bg-[#172216] border border-[#243324]/10 dark:border-white/10 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#1F2B1D] dark:text-[#F4EFE6]">
+                  {t("SovereignEG LLM Deep Inspection (Optional)")}</h3>
+              </div>
+
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono ${
+                  proxyStatus.localEnvConfigured || customApiKey.trim()
+                    ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/20'
+                    : 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20'
+                }`}
+              >
+                {proxyStatus.localEnvConfigured
+                  ? t('Local .env.local Key Ready')
+                  : customApiKey.trim()
+                    ? t('Session Key Entered')
+                    : t('API Key Required')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E]">
+                  {t("LLM Model")}</label>
+                <select
+                  value={selectedLlmModel}
+                  onChange={(e) => setSelectedLlmModel(e.target.value)}
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-mono text-[#1F2B1D] dark:text-[#F4EFE6]"
+                >
+                  <option value="SovereignEG/Qwen3.8-27B-FP8">SovereignEG/Qwen3.8-27B-FP8</option>
+                  <option value="gpt-oss-20b">gpt-oss-20b</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E] flex items-center gap-1">
+                  <Key className="w-3 h-3" />
+                  <span>{t("API Key (Session Memory Only)")}</span>
+                </label>
+                <input
+                  type="password"
+                  value={customApiKey}
+                  onChange={(e) => setCustomApiKey(e.target.value)}
+                  dir="ltr"
+                  placeholder={
+                    proxyStatus.localEnvConfigured
+                      ? t('Using .env.local dev proxy (optional override)...')
+                      : t('Enter sk-... API key...')
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-mono text-[#1F2B1D] dark:text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11px] text-[#4A5D44] dark:text-[#CBD7C7] leading-relaxed">
+              {t("Local TF-IDF runs 100% offline. Clicking Deep Inspect sends the current subject and body to SovereignEG ({{baseUrl}}) for contextual social-engineering detection without storing secrets in source code.", {
+                baseUrl: proxyStatus.baseUrl,
+              })}
+            </p>
+
+            {llmError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-900 dark:text-rose-200 font-mono flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span>{llmError}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -262,14 +414,46 @@ export const PhishingDetectionPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Model Training & Validation Boundary Notice */}
-                <div className="p-4 rounded-2xl bg-[#F5F2EB] dark:bg-[#233522] border border-[#243324]/10 dark:border-white/10 space-y-1.5 text-xs text-[#4A5D44] dark:text-[#CBD7C7]">
+                {/* Model Training & Validation Metrics */}
+                <div className="p-4 rounded-2xl bg-[#F5F2EB] dark:bg-[#233522] border border-[#243324]/10 dark:border-white/10 space-y-2 text-xs text-[#4A5D44] dark:text-[#CBD7C7]">
                   <div className="font-semibold text-[#1F2B1D] dark:text-[#F4EFE6] flex items-center gap-1.5">
                     <Info className="w-4 h-4 text-[#657351] dark:text-[#A3B59E]" />
-                    <span>{t("Inference vs Offline Validation Distinction")}</span>
+                    <span>{t("Bilingual Model Training & Cross-Validation")}</span>
                   </div>
                   <p className="leading-relaxed">
-                    {t("This screen executes")}<strong>{t("live in-browser model inference")}</strong> {t("by vectorizing text n-grams and calculating a logistic sigmoid over 993 model coefficients. The resulting score is not calibrated as a probability. The artifact declares 40 training samples; no independent accuracy metrics are available, so all bands are advisory.")}</p>
+                    {t('This screen executes live in-browser inference over {{features}} English & Arabic TF-IDF features trained on {{samples}} labeled samples (scikit-learn LogisticRegression).', {
+                      features: formatNumber(PHISHING_MODEL.numFeatures),
+                      samples: formatNumber(PHISHING_MODEL.trainedSamples),
+                    })}
+                  </p>
+                  {PHISHING_MODEL.evaluation && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px]">
+                      <div className="p-2 rounded-xl bg-white/70 dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10">
+                        <span className="text-[#657351] dark:text-[#A3B59E] block text-[10px]">{t("5-Fold Accuracy")}</span>
+                        <strong className="text-[#1F2B1D] dark:text-[#F4EFE6]" dir="ltr">
+                          {formatNumber(Math.round(PHISHING_MODEL.evaluation.accuracy * 1000) / 10)}%
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white/70 dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10">
+                        <span className="text-[#657351] dark:text-[#A3B59E] block text-[10px]">{t("Precision")}</span>
+                        <strong className="text-[#1F2B1D] dark:text-[#F4EFE6]" dir="ltr">
+                          {formatNumber(Math.round(PHISHING_MODEL.evaluation.precision * 1000) / 10)}%
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white/70 dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10">
+                        <span className="text-[#657351] dark:text-[#A3B59E] block text-[10px]">{t("Recall")}</span>
+                        <strong className="text-[#1F2B1D] dark:text-[#F4EFE6]" dir="ltr">
+                          {formatNumber(Math.round(PHISHING_MODEL.evaluation.recall * 1000) / 10)}%
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white/70 dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10">
+                        <span className="text-[#657351] dark:text-[#A3B59E] block text-[10px]">{t("ROC-AUC")}</span>
+                        <strong className="text-[#1F2B1D] dark:text-[#F4EFE6]" dir="ltr">
+                          {PHISHING_MODEL.evaluation.rocAuc.toFixed(4)}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Mandatory Advisory Notice */}
@@ -290,6 +474,82 @@ export const PhishingDetectionPage: React.FC = () => {
 
                   <span className="text-[10px] font-mono text-[#657351] dark:text-[#A3B59E]">
                     {t("Latency:")}{formatNumber(analysisResult.latencyMs)} {t("ms")}</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Optional LLM Deep Semantic Result Card */}
+          <AnimatePresence>
+            {llmResult && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                className="p-6 rounded-3xl bg-white dark:bg-[#1A2619] border border-emerald-500/25 shadow-xs space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#243324]/10 dark:border-white/10 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E] block">
+                        <bdi dir="ltr">{llmResult.model}</bdi>
+                      </span>
+                      <h3 className="font-display text-base sm:text-lg text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
+                        {t(llmResult.riskBand)}
+                      </h3>
+                    </div>
+                  </div>
+
+                  <div className="text-end">
+                    <span className="font-display text-2xl text-[#1F2B1D] dark:text-[#F4EFE6] block">
+                      <bdi dir="ltr">{formatNumber(Math.round(llmResult.confidence * 100))}{t("%")}</bdi>
+                    </span>
+                    <span className="text-[10px] font-mono text-[#657351] dark:text-[#A3B59E]">
+                      {t("LLM Confidence")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E]">
+                    {t("Semantic Threat Summary")}
+                  </span>
+                  <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] leading-relaxed" dir="auto">
+                    {llmResult.summary}
+                  </p>
+                </div>
+
+                {llmResult.tactics.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E]">
+                      {t("Detected Social Engineering Tactics")}
+                    </span>
+                    <ul className="space-y-1 text-xs text-[#1F2B1D] dark:text-[#CBD7C7] list-disc list-inside" dir="auto">
+                      {llmResult.tactics.map((tactic, idx) => (
+                        <li key={idx}>{tactic}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {llmResult.recommendations.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-[#243324]/10 dark:border-white/10">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#657351] dark:text-[#A3B59E]">
+                      {t("LLM Recommendations")}
+                    </span>
+                    <ul className="space-y-1 text-xs text-[#4A5D44] dark:text-[#CBD7C7] list-disc list-inside" dir="auto">
+                      {llmResult.recommendations.map((rec, idx) => (
+                        <li key={idx}>{rec}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="text-[10px] font-mono text-[#657351] dark:text-[#A3B59E] text-end">
+                  {t("Latency:")} {formatNumber(llmResult.latencyMs)} {t("ms")}
                 </div>
               </motion.div>
             )}

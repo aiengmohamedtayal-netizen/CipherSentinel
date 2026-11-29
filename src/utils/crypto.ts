@@ -10,7 +10,7 @@
  * - TF-IDF + Logistic Regression: In-browser threat evaluator using custom TypeScript TF-IDF-style feature extraction and Logistic Regression inference with stored model coefficients
  */
 
-import { TestCase, EncryptedRecord } from '../types';
+import { TestCase, EncryptedRecord, ActiveRsaKeyPair } from '../types';
 import { PHISHING_MODEL } from '../data/phishing_model';
 
 // Convert Uint8Array to Hex string
@@ -31,8 +31,23 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 // Convert Base64 to Uint8Array
 export function base64ToBytes(base64: string): Uint8Array {
-  const clean = base64.replace(/-----[^\n]+-----|\s/g, '');
-  const binary = window.atob(clean);
+  // Strip PEM headers and whitespace before decoding
+  const clean = base64.replace(/-----[^\n]+-----/g, '').replace(/\s/g, '');
+  if (!clean) {
+    throw new Error('Input is empty. Provide a valid Base64-encoded key or ciphertext.');
+  }
+  // Validate that all characters are valid Base64 before calling atob
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+    throw new Error(
+      'Invalid input: not valid Base64. If you have a hex string, convert it to Base64 first, or use a sample from the page.'
+    );
+  }
+  let binary: string;
+  try {
+    binary = window.atob(clean);
+  } catch {
+    throw new Error('Input could not be decoded as Base64. Ensure the value is a valid Base64-encoded key or ciphertext.');
+  }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
@@ -616,6 +631,95 @@ export async function importEncryptedPrivateKey(
   }
 }
 
+/**
+ * Reconstructs a full ActiveRsaKeyPair (including SPKI public key PEM, SHA-256 fingerprint,
+ * and keyId) from a decrypted PKCS#8 private key PEM using Web Crypto JWK public extraction.
+ */
+export async function deriveRsaKeyPairFromPrivatePem(privateKeyPem: string): Promise<ActiveRsaKeyPair> {
+  const pkcs8Bytes = base64ToBytes(privateKeyPem);
+  const privateKey = await window.crypto.subtle.importKey(
+    'pkcs8',
+    pkcs8Bytes,
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    true,
+    ['decrypt', 'unwrapKey']
+  );
+
+  const jwk = await window.crypto.subtle.exportKey('jwk', privateKey);
+  if (jwk.kty !== 'RSA' || !jwk.n || !jwk.e) {
+    throw new Error('Imported private key is not a valid RSA key.');
+  }
+
+  const publicJwk: JsonWebKey = {
+    kty: 'RSA',
+    n: jwk.n,
+    e: jwk.e,
+    alg: 'RSA-OAEP-256',
+    ext: true,
+    key_ops: ['encrypt', 'wrapKey'],
+  };
+
+  const publicKey = await window.crypto.subtle.importKey(
+    'jwk',
+    publicJwk,
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    true,
+    ['encrypt', 'wrapKey']
+  );
+
+  const spkiBuffer = await window.crypto.subtle.exportKey('spki', publicKey);
+  const normalizedPrivatePem = arrayBufferToPem(pkcs8Bytes.buffer.slice(pkcs8Bytes.byteOffset, pkcs8Bytes.byteOffset + pkcs8Bytes.byteLength), 'PRIVATE KEY');
+  const publicKeyPem = arrayBufferToPem(spkiBuffer, 'PUBLIC KEY');
+
+  const fpBuffer = await window.crypto.subtle.digest('SHA-256', spkiBuffer);
+  const fingerprint = 'SHA256:' + bytesToHex(new Uint8Array(fpBuffer)).substring(0, 32);
+  const keyId = 'rsa-cs-' + fingerprint.substring(7, 15);
+
+  const paddedB64 = jwk.n.replace(/-/g, '+').replace(/_/g, '/');
+  const modulusBits = Math.round((paddedB64.length * 3) / 4) * 8;
+  const modulusLength = modulusBits >= 3000 && modulusBits <= 3100 ? 3072 : modulusBits;
+
+  return {
+    keyId,
+    publicKeyPem,
+    privateKeyPem: normalizedPrivatePem,
+    publicKeyFingerprint: fingerprint,
+    modulusLength,
+    createdAt: new Date().toLocaleTimeString(),
+  };
+}
+
+/**
+ * Parses and decrypts a password-protected private key JSON envelope (v1 or v2)
+ * and restores the full ActiveRsaKeyPair for vault record recovery.
+ */
+export async function importEncryptedPrivateKeyToKeyPair(
+  envelopeOrJson: EncryptedPrivateKeyEnvelope | string,
+  passphrase: string
+): Promise<ActiveRsaKeyPair> {
+  let envelope: EncryptedPrivateKeyEnvelope;
+  if (typeof envelopeOrJson === 'string') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(envelopeOrJson);
+    } catch {
+      throw new Error('Invalid JSON format for encrypted private key envelope.');
+    }
+    envelope = parsed as EncryptedPrivateKeyEnvelope;
+  } else {
+    envelope = envelopeOrJson;
+  }
+
+  const privateKeyPem = await importEncryptedPrivateKey(envelope, passphrase);
+  const restored = await deriveRsaKeyPairFromPrivatePem(privateKeyPem);
+
+  if (envelope.keyId && restored.keyId !== envelope.keyId) {
+    throw new Error('Restored private key identifier does not match the envelope keyId.');
+  }
+
+  return restored;
+}
+
 
 // Backward compatibility helpers
 export const wrapDekWithRsa = wrapAesKeyWithRsa;
@@ -806,13 +910,25 @@ export interface FeatureExtractionResult {
 }
 
 /**
- * Custom TypeScript tokenization for in-browser feature processing.
- * Tokenizes text into lowercase word unigrams and adjacent bigrams.
+ * Normalizes English and Arabic text consistently with the offline scikit-learn trainer.
+ */
+export function normalizeTextForTokenization(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/[^a-z0-9\u0621-\u064A\u0660-\u0669\s]/g, ' ');
+}
+
+/**
+ * Custom TypeScript tokenization for in-browser bilingual (EN + AR) feature processing.
+ * Tokenizes text into normalized word unigrams and adjacent bigrams.
  * Note: Feature extraction is implemented entirely in custom TypeScript;
  * no Scikit-learn or Python runtime executes in the application.
  */
 export function tokenizeText(text: string): string[] {
-  const clean = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ');
+  const clean = normalizeTextForTokenization(text);
   const words = clean.split(/\s+/).filter((w) => w.length > 1);
   const tokens: string[] = [...words];
   for (let i = 0; i < words.length - 1; i++) {

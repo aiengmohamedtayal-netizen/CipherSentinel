@@ -3,7 +3,7 @@
  * Frontend Application Root
  */
 
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ThemeProvider } from './context/ThemeContext';
 import { SessionProvider, useSessionActivity } from './context/SessionContext';
@@ -12,13 +12,20 @@ import { Navbar } from './components/Navbar';
 import { DashboardPage } from './components/dashboard/DashboardPage';
 import { CryptoLabPage } from './components/crypto/CryptoLabPage';
 import { HybridEncryptionPage } from './components/crypto/HybridEncryptionPage';
-import { PhishingDetectionPage } from './components/ai/PhishingDetectionPage';
 import { HashIntegrityPage } from './components/integrity/HashIntegrityPage';
 import { SecureVaultPage } from './components/vault/SecureVaultPage';
 import { KeyManagerPage } from './components/keys/KeyManagerPage';
 import { TestingCenterPage } from './components/testing/TestingCenterPage';
 import { SECURITY_METADATA } from './data/reportData';
 import { useLanguage } from './context/LanguageContext';
+
+// Lazy-load PhishingDetectionPage so the 335 KB phishing_model.json is only
+// downloaded when the user actually navigates to that tab.
+const PhishingDetectionPage = lazy(() =>
+  import('./components/ai/PhishingDetectionPage').then((m) => ({
+    default: m.PhishingDetectionPage,
+  }))
+);
 
 function MainWorkbench() {
   const { activeTab } = useSessionActivity();
@@ -43,7 +50,17 @@ function MainWorkbench() {
             {activeTab === 'dashboard' && <DashboardPage />}
             {activeTab === 'crypto-lab' && <CryptoLabPage />}
             {activeTab === 'hybrid' && <HybridEncryptionPage />}
-            {activeTab === 'phishing' && <PhishingDetectionPage />}
+            {activeTab === 'phishing' && (
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center min-h-[40vh]">
+                    <div className="animate-spin rounded-full h-10 w-10 border-4 border-[#4A7C59] border-t-transparent" />
+                  </div>
+                }
+              >
+                <PhishingDetectionPage />
+              </Suspense>
+            )}
             {activeTab === 'integrity' && <HashIntegrityPage />}
             {activeTab === 'vault' && <SecureVaultPage />}
             {activeTab === 'keys' && <KeyManagerPage />}

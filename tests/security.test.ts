@@ -32,7 +32,13 @@ import {
   tokenizeText,
   extractTfidfFeatures,
   analyzeMessageForPhishing,
+  generateRsaKeyPair,
+  exportEncryptedPrivateKey,
+  importEncryptedPrivateKeyToKeyPair,
+  createEncryptedEnvelope,
+  decryptEncryptedEnvelope,
 } from '../src/utils/crypto';
+import { parseLlmPhishingResponse } from '../src/utils/llmPhishing';
 import { PHISHING_MODEL } from '../src/data/phishing_model';
 
 Object.defineProperty(globalThis, 'window', {
@@ -328,7 +334,7 @@ describe('AI Custom TypeScript Vectorizer & In-Browser Inference Suite', () => {
     assert.ok(benignResult.latencyMs >= 0.1);
   });
 
-  it('handles empty, whitespace-only, and non-ASCII inputs consistently without exceptions', () => {
+  it('handles empty, whitespace-only, Arabic bilingual, and out-of-vocabulary inputs consistently', () => {
     const emptyResult = analyzeMessageForPhishing('');
     assert.equal(emptyResult.riskScore, 0);
     assert.equal(emptyResult.riskBand, 'Lower detected risk');
@@ -340,13 +346,23 @@ describe('AI Custom TypeScript Vectorizer & In-Browser Inference Suite', () => {
     assert.equal(whitespaceResult.riskBand, 'Lower detected risk');
     assert.deepEqual(whitespaceResult.indicators, []);
 
-    // Non-ASCII text with no English vocabulary matches produces no indicators and uses intercept logit (0.493 -> 'Review recommended')
-    const nonAsciiResult = analyzeMessageForPhishing('رسالة تجريبية باللغة العربية');
-    assert.equal(nonAsciiResult.riskBand, 'Review recommended');
-    assert.equal(nonAsciiResult.riskScore, 0.493);
-    assert.deepEqual(nonAsciiResult.indicators, []);
-    assert.ok(Number.isFinite(nonAsciiResult.riskScore));
-    assert.ok(nonAsciiResult.riskScore >= 0 && nonAsciiResult.riskScore <= 1.0);
+    // Bilingual Arabic phishing vs Arabic legitimate classification
+    const arabicPhishing = analyzeMessageForPhishing(
+      'عاجل: تم تعليق حسابك البنكي. يرجى النقر هنا فوراً لتأكيد كلمة المرور ورمز التحقق.'
+    );
+    assert.equal(arabicPhishing.riskBand, 'High phishing risk');
+    assert.ok(arabicPhishing.riskScore > 0.7);
+    assert.ok(arabicPhishing.indicators.length > 0);
+
+    const arabicLegit = analyzeMessageForPhishing('رسالة تجريبية باللغة العربية لاختبار عرض النصوص والتنسيق في الواجهة.');
+    assert.equal(arabicLegit.riskBand, 'Lower detected risk');
+    assert.ok(arabicLegit.riskScore < 0.35);
+
+    // Unrecognized symbols/emoji fallback to intercept logit cleanly without throwing
+    const oovResult = analyzeMessageForPhishing('🚀✨🔒');
+    assert.deepEqual(oovResult.indicators, []);
+    assert.ok(Number.isFinite(oovResult.riskScore));
+    assert.ok(oovResult.riskScore >= 0 && oovResult.riskScore <= 1.0);
   });
 });
 
@@ -650,5 +666,65 @@ describe('Eight Classical Ciphers Comprehensive Verification Suite', () => {
       assert.throws(() => autokeyEncrypt('TEST', '   '), /must contain at least one alphabetic letter/);
       assert.throws(() => autokeyDecrypt('TEST', '123!@#'), /must contain at least one alphabetic letter/);
     });
+  });
+});
+
+describe('Encrypted Private Key Import & Vault Envelope Recovery Suite', () => {
+  it('exports an encrypted private key JSON, restores the full RSA key pair, and decrypts an archived envelope', async () => {
+    const original = await generateRsaKeyPair(3072);
+    const envelope = await createEncryptedEnvelope(
+      'Persisted archive payload for key recovery test',
+      original.publicKeyPem,
+      original.keyId
+    );
+
+    const passphrase = 'Strong-Recovery-Passphrase-2026!';
+    const exportedJson = JSON.stringify(
+      await exportEncryptedPrivateKey(original.privateKeyPem, passphrase, original.keyId)
+    );
+
+    const restored = await importEncryptedPrivateKeyToKeyPair(exportedJson, passphrase);
+    assert.equal(restored.keyId, original.keyId);
+    assert.equal(restored.modulusLength, 3072);
+    assert.equal(restored.publicKeyFingerprint, original.publicKeyFingerprint);
+    assert.equal(restored.publicKeyPem, original.publicKeyPem);
+
+    const decrypted = await decryptEncryptedEnvelope(envelope, restored.privateKeyPem);
+    assert.equal(decrypted.verified, true);
+    assert.equal(decrypted.plaintext, 'Persisted archive payload for key recovery test');
+  });
+
+  it('rejects private key recovery with an incorrect passphrase or malformed JSON', async () => {
+    const original = await generateRsaKeyPair(3072);
+    const exportedJson = JSON.stringify(
+      await exportEncryptedPrivateKey(original.privateKeyPem, 'Correct-Passphrase-2026', original.keyId)
+    );
+
+    await assert.rejects(
+      () => importEncryptedPrivateKeyToKeyPair(exportedJson, 'Wrong-Passphrase-2026'),
+      /Private key decryption failed/
+    );
+    await assert.rejects(
+      () => importEncryptedPrivateKeyToKeyPair('{invalid json', 'Correct-Passphrase-2026'),
+      /Invalid JSON format/
+    );
+  });
+});
+
+describe('SovereignEG LLM Phishing Response Parser Suite', () => {
+  it('parses fenced JSON responses and clamps confidence safely', () => {
+    const fenced = '```json\n{"risk_band":"High phishing risk","confidence":1.25,"tactics":["Urgency","Credential harvesting"],"summary":"Suspicious bank prompt.","recommendations":["Do not click"]}\n```';
+    const parsed = parseLlmPhishingResponse(fenced, 'SovereignEG/Qwen3.8-27B-FP8', 142);
+    assert.equal(parsed.riskBand, 'High phishing risk');
+    assert.equal(parsed.confidence, 1);
+    assert.deepEqual(parsed.tactics, ['Urgency', 'Credential harvesting']);
+    assert.equal(parsed.summary, 'Suspicious bank prompt.');
+    assert.deepEqual(parsed.recommendations, ['Do not click']);
+    assert.equal(parsed.latencyMs, 142);
+  });
+
+  it('rejects empty or non-JSON responses safely', () => {
+    assert.throws(() => parseLlmPhishingResponse('', 'gpt-oss-20b', 10), /empty response/);
+    assert.throws(() => parseLlmPhishingResponse('plain text only', 'gpt-oss-20b', 10), /valid JSON object/);
   });
 });
