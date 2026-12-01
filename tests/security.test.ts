@@ -38,7 +38,6 @@ import {
   createEncryptedEnvelope,
   decryptEncryptedEnvelope,
 } from '../src/utils/crypto';
-import { parseLlmPhishingResponse } from '../src/utils/llmPhishing';
 import { PHISHING_MODEL } from '../src/data/phishing_model';
 
 Object.defineProperty(globalThis, 'window', {
@@ -270,7 +269,6 @@ describe('Caesar Cipher Strict Input Validation & Integrity Suite', () => {
     }
   });
 });
-
 describe('AI Custom TypeScript Vectorizer & In-Browser Inference Suite', () => {
   it('executes custom TypeScript tokenizer into unigrams and adjacent bigrams', () => {
     const text = 'Urgent: Verify your password immediately!';
@@ -711,20 +709,3 @@ describe('Encrypted Private Key Import & Vault Envelope Recovery Suite', () => {
   });
 });
 
-describe('SovereignEG LLM Phishing Response Parser Suite', () => {
-  it('parses fenced JSON responses and clamps confidence safely', () => {
-    const fenced = '```json\n{"risk_band":"High phishing risk","confidence":1.25,"tactics":["Urgency","Credential harvesting"],"summary":"Suspicious bank prompt.","recommendations":["Do not click"]}\n```';
-    const parsed = parseLlmPhishingResponse(fenced, 'SovereignEG/Qwen3.8-27B-FP8', 142);
-    assert.equal(parsed.riskBand, 'High phishing risk');
-    assert.equal(parsed.confidence, 1);
-    assert.deepEqual(parsed.tactics, ['Urgency', 'Credential harvesting']);
-    assert.equal(parsed.summary, 'Suspicious bank prompt.');
-    assert.deepEqual(parsed.recommendations, ['Do not click']);
-    assert.equal(parsed.latencyMs, 142);
-  });
-
-  it('rejects empty or non-JSON responses safely', () => {
-    assert.throws(() => parseLlmPhishingResponse('', 'gpt-oss-20b', 10), /empty response/);
-    assert.throws(() => parseLlmPhishingResponse('plain text only', 'gpt-oss-20b', 10), /valid JSON object/);
-  });
-});

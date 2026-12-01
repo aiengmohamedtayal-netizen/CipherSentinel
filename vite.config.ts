@@ -7,136 +7,63 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    let totalBytes = 0;
+    let size = 0;
     req.on('data', (chunk: Buffer) => {
-      totalBytes += chunk.length;
-      if (totalBytes > 64 * 1024) {
-        reject(new Error('Request payload exceeds 64 KB limit.'));
-        req.destroy();
-        return;
-      }
+      size += chunk.length;
+      if (size > 64 * 1024) return reject(new Error('Request payload exceeds 64 KB.'));
       chunks.push(chunk);
     });
     req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
-      } catch {
-        reject(new Error('Invalid JSON request body.'));
-      }
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>); }
+      catch { reject(new Error('Invalid JSON request body.')); }
     });
     req.on('error', reject);
   });
 }
 
-function sendJson(res: ServerResponse, statusCode: number, payload: unknown) {
-  res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(payload));
-}
-
-function createSovereignAiDevProxy(env: Record<string, string>): Plugin {
-  const defaultBaseUrl = (env.SOVEREIGN_AI_BASE_URL || 'https://backend.sovereigneg.com/v1').replace(/\/+$/, '');
-  const defaultModel = env.SOVEREIGN_AI_MODEL || 'SovereignEG/Qwen3.8-27B-FP8';
-
+function localAiProxy(env: Record<string, string>): Plugin {
+  const apiKey = env.SOVEREIGN_AI_API_KEY?.trim();
+  const baseUrl = (env.SOVEREIGN_AI_BASE_URL || 'https://backend.sovereigneg.com/v1').replace(/\/+$/, '');
+  const defaultModel = 'SovereignEG/Qwen3.8-27B-FP8';
+  const allowedModels = new Set([defaultModel]);
   return {
-    name: 'sovereign-ai-dev-proxy',
+    name: 'local-ai-phishing-proxy',
     configureServer(server) {
-      server.middlewares.use('/api/ai-phishing-status', (req, res, next) => {
-        if (req.method !== 'GET') {
-          next();
-          return;
-        }
-        sendJson(res, 200, {
-          proxyAvailable: true,
-          localEnvConfigured: Boolean(env.SOVEREIGN_AI_API_KEY?.trim()),
-          baseUrl: defaultBaseUrl,
-          defaultModel,
-        });
-      });
-
       server.middlewares.use('/api/ai-phishing-inspect', async (req, res, next) => {
-        if (req.method !== 'POST') {
-          next();
-          return;
-        }
+        if (req.method !== 'POST') return next();
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        if (!apiKey) { res.statusCode = 503; res.end(JSON.stringify({ ok: false, error: 'Set SOVEREIGN_AI_API_KEY in .env.local.' })); return; }
         try {
           const body = await readJsonBody(req);
           const subject = typeof body.subject === 'string' ? body.subject.slice(0, 500) : '';
-          const messageBody = typeof body.body === 'string' ? body.body.slice(0, 10000) : '';
-          const language = body.language === 'ar' ? 'ar' : 'en';
-          const model =
-            typeof body.model === 'string' && body.model.trim() ? body.model.trim() : defaultModel;
-          const baseUrl =
-            typeof body.baseUrl === 'string' && /^https:\/\/[a-zA-Z0-9.-]+/.test(body.baseUrl.trim())
-              ? body.baseUrl.trim().replace(/\/+$/, '')
-              : defaultBaseUrl;
-          const apiKey =
-            typeof body.apiKey === 'string' && body.apiKey.trim()
-              ? body.apiKey.trim()
-              : env.SOVEREIGN_AI_API_KEY?.trim() || '';
-
-          if (!messageBody.trim()) {
-            sendJson(res, 400, { ok: false, error: 'Message body is required for AI inspection.' });
-            return;
+          const message = typeof body.body === 'string' ? body.body.slice(0, 10_000) : '';
+          const language = body.language === 'ar' ? 'Arabic' : 'English';
+          const model = typeof body.model === 'string' && allowedModels.has(body.model) ? body.model : defaultModel;
+          if (!message.trim()) throw new Error('Message body is required.');
+          const prompt = `You are a phishing analyst. Analyze the subject and body. Reply only as JSON with risk_band (High phishing risk, Review recommended, or Lower detected risk), confidence (0-1), tactics (array), summary, and recommendations (array). Write in ${language}.`;
+          const upstream = await fetch(`${baseUrl}/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify({ model, temperature: 0.1, max_tokens: 800, messages: [{ role: 'system', content: prompt }, { role: 'user', content: `Subject: ${subject || '(none)'}\n\nBody:\n${message}` }] }) });
+          if (!upstream.ok) {
+            if (upstream.status === 402) {
+              throw new Error('The selected AI model is unavailable for this API account. Choose a model enabled for the account.');
+            }
+            throw new Error(`AI provider error (${upstream.status}).`);
           }
-          if (!apiKey) {
-            sendJson(res, 400, {
-              ok: false,
-              error: 'No API key configured in .env.local or provided in the request.',
-            });
-            return;
-          }
-
-          const responseLanguage = language === 'ar' ? 'Arabic' : 'English';
-          const systemPrompt = [
-            'You are a cybersecurity phishing and social-engineering analyst inside CipherSentinel.',
-            'Analyze the email subject and body for credential harvesting, BEC wire fraud, artificial urgency, spoofing, malicious links, and deceptive intent.',
-            `Write "tactics", "summary", and "recommendations" clearly and concisely in ${responseLanguage}.`,
-            'Keep "tactics" to 3-4 short bullet strings, "summary" to 2 sentences max, and "recommendations" to 2-3 short strings.',
-            'Respond ONLY with a single valid JSON object matching these exact keys:',
-            '{"risk_band":"High phishing risk | Review recommended | Lower detected risk","confidence":0.95,"tactics":["..."],"summary":"...","recommendations":["..."]}',
-          ].join(' ');
-
-          const upstreamRes = await fetch(`${baseUrl}/chat/completions`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiKey}`,
-            },
-            body: JSON.stringify({
-              model,
-              temperature: 0.1,
-              max_tokens: 1500,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                {
-                  role: 'user',
-                  content: `Subject: ${subject || '(none)'}\n\nBody:\n${messageBody}`,
-                },
-              ],
-            }),
-          });
-
-          if (!upstreamRes.ok) {
-            const errText = await upstreamRes.text();
-            sendJson(res, upstreamRes.status, {
-              ok: false,
-              error: `AI provider error (${upstreamRes.status}): ${errText.slice(0, 180)}`,
-            });
-            return;
-          }
-
-          const data = (await upstreamRes.json()) as {
-            choices?: Array<{ message?: { content?: string } }>;
+          const data = (await upstream.json()) as {
+            choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown }; text?: unknown }>;
           };
-          const content = data.choices?.[0]?.message?.content ?? '';
-          sendJson(res, 200, { ok: true, model, content });
-        } catch (err: unknown) {
-          sendJson(res, 500, {
-            ok: false,
-            error: err instanceof Error ? err.message : 'AI inspection proxy error.',
-          });
+          const choice = data.choices?.[0];
+          const messageContent = choice?.message?.content;
+          const content = typeof messageContent === 'string' && messageContent.trim()
+            ? messageContent
+            : choice?.message?.reasoning_content ?? choice?.text ?? '';
+          // Some OpenAI-compatible providers return content as an array of blocks.
+          const normalizedContent = Array.isArray(content)
+            ? content.map((block) => typeof block === 'string' ? block : (block as { text?: string }).text || '').join('\n')
+            : String(content);
+          res.end(JSON.stringify({ ok: true, model, content: normalizedContent }));
+        } catch (error) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ ok: false, error: error instanceof Error ? error.message : 'AI review failed.' }));
         }
       });
     },
@@ -146,7 +73,7 @@ function createSovereignAiDevProxy(env: Record<string, string>): Plugin {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   return {
-    plugins: [react(), tailwindcss(), createSovereignAiDevProxy(env)],
+  plugins: [react(), tailwindcss(), localAiProxy(env)],
     server: {
       watch: {
         ignored: ['**/Thmanyah-Font-Family/**'],
@@ -163,13 +90,18 @@ export default defineConfig(({ mode }) => {
           manualChunks(id) {
             if (
               id.includes('node_modules/react') ||
-              id.includes('node_modules/react-dom') ||
-              id.includes('node_modules/motion')
+              id.includes('node_modules/react-dom')
             ) {
-              return 'vendor-react-motion';
+              return 'vendor-react';
+            }
+            if (id.includes('node_modules/motion')) {
+              return 'vendor-motion';
             }
             if (id.includes('node_modules/lucide-react')) {
               return 'vendor-icons';
+            }
+            if (id.includes('/src/utils/crypto.ts') || id.includes('\\src\\utils\\crypto.ts')) {
+              return 'crypto-engine';
             }
           },
         },

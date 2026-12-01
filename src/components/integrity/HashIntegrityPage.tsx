@@ -28,6 +28,7 @@ export const HashIntegrityPage: React.FC = () => {
     tested: boolean;
     matches: boolean;
   } | null>(null);
+  const [verificationError, setVerificationError] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
 
   // Avalanche Effect State
@@ -39,11 +40,24 @@ export const HashIntegrityPage: React.FC = () => {
     percentChanged: number;
   } | null>(null);
 
-  // Auto-calculate initial digest on load
+  // Keep the displayed digest tied to the current text. The expected digest is
+  // deliberately not changed here because it represents an independent reference.
   useEffect(() => {
-    handleComputeHash();
-    sha256(inputMessage).then(setExpectedDigest);
-  }, []);
+    let cancelled = false;
+
+    if (!inputMessage) {
+      setCalculatedDigest('');
+      return undefined;
+    }
+
+    void sha256(inputMessage).then((digest) => {
+      if (!cancelled) setCalculatedDigest(digest);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inputMessage]);
 
   const handleComputeHash = async () => {
     if (!inputMessage) return;
@@ -53,14 +67,21 @@ export const HashIntegrityPage: React.FC = () => {
   };
 
   const handleVerify = async () => {
-    if (!calculatedDigest) {
-      await handleComputeHash();
+    setVerificationError('');
+    if (!inputMessage) {
+      setVerificationResult(null);
+      return;
     }
-    const cleanComputed = calculatedDigest.trim().toLowerCase();
-    const cleanExpected = expectedDigest.trim().toLowerCase();
-    const isMatch = cleanComputed === cleanExpected && cleanComputed.length === 64;
-    setVerificationResult({ tested: true, matches: isMatch });
-    incrementSessionOps(1);
+
+    try {
+      const result = await verifySha256(inputMessage, expectedDigest);
+      setCalculatedDigest(result.computedDigest);
+      setVerificationResult({ tested: true, matches: result.matches });
+      incrementSessionOps(1);
+    } catch {
+      setVerificationResult(null);
+      setVerificationError(t('Enter a valid 64-character hexadecimal reference digest.'));
+    }
   };
 
   const handleRunAvalancheTest = async () => {
@@ -109,8 +130,6 @@ export const HashIntegrityPage: React.FC = () => {
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Cryptographic Hashing & Integrity")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Compute collision-resistant SHA-256 digests, verify message authenticity against reference hashes, and inspect live bit-level avalanche effects.")}</p>
         </div>
 
         <div className="flex items-center gap-2 text-xs font-mono text-[#657351] dark:text-[#A3B59E] bg-[#F5F2EB] dark:bg-[#1A2619] px-3.5 py-2 rounded-xl border border-[#243324]/10 dark:border-white/10">
@@ -135,7 +154,10 @@ export const HashIntegrityPage: React.FC = () => {
             <textarea
               rows={4}
               value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
+              onChange={(e) => {
+                setInputMessage(e.target.value);
+                setVerificationResult(null);
+              }}
               dir="auto"
               placeholder={t("Enter message to generate 256-bit SHA-256 digest...")}
               className="w-full p-4 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6] leading-relaxed resize-y"
@@ -169,6 +191,19 @@ export const HashIntegrityPage: React.FC = () => {
             <div dir="ltr" className="p-4 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 font-mono text-xs text-[#1F2B1D] dark:text-[#F4EFE6] break-all leading-relaxed select-all">
               {calculatedDigest || t('Computing digest...')}
             </div>
+
+            <button
+              type="button"
+              disabled={!calculatedDigest}
+              onClick={() => {
+                setExpectedDigest(calculatedDigest);
+                setVerificationError('');
+                setVerificationResult(null);
+              }}
+              className="text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t('Use this digest as the reference')}
+            </button>
           </div>
 
           {/* Verification Comparison Card */}
@@ -182,7 +217,11 @@ export const HashIntegrityPage: React.FC = () => {
               <input
                 type="text"
                 value={expectedDigest}
-                onChange={(e) => setExpectedDigest(e.target.value)}
+                onChange={(e) => {
+                  setExpectedDigest(e.target.value);
+                  setVerificationError('');
+                  setVerificationResult(null);
+                }}
                 dir="ltr"
                 placeholder={t("Paste expected 64-char hash to verify against...")}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6]"
@@ -197,6 +236,12 @@ export const HashIntegrityPage: React.FC = () => {
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{t("Verify Integrity Match")}</span>
             </button>
+
+            {verificationError && (
+              <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-900 dark:text-rose-200">
+                {verificationError}
+              </div>
+            )}
 
             {/* Verification Result Banner */}
             <AnimatePresence mode="wait">
@@ -247,8 +292,6 @@ export const HashIntegrityPage: React.FC = () => {
                 {t("Invert 1 Char →")}</button>
             </div>
 
-            <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-              {t("In a secure hash function, changing a single bit in the input must randomly change ~50% of the output bits.")}</p>
 
             <div className="space-y-1.5">
               <label className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">

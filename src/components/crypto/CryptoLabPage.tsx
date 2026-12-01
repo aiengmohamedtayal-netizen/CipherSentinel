@@ -227,6 +227,7 @@ export const CryptoLabPage: React.FC = () => {
   const [gcmNonceInput, setGcmNonceInput] = useState<string>('');
   const [authTagInput, setAuthTagInput] = useState<string>('');
   const [aadInput, setAadInput] = useState<string>('env=production;classification=restricted');
+  const [showAdvancedAes, setShowAdvancedAes] = useState(false);
   const [expectedHashInput, setExpectedHashInput] = useState<string>('');
 
   // Execution Feedback
@@ -537,16 +538,8 @@ export const CryptoLabPage: React.FC = () => {
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#243324]/10 dark:border-white/10 pb-6">
         <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase tracking-wider bg-[#1F2B1D]/10 dark:bg-white/10 text-[#1F2B1D] dark:text-[#F4EFE6]">
-              {t("Interactive GUI Workspace")}</span>
-            <span className="text-xs font-mono text-[#657351] dark:text-[#A3B59E]">
-              {t("Web Crypto API Native")}</span>
-          </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Cryptographic Operations Laboratory")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Select an algorithm, provide parameters, and execute genuine client-side encryption, authenticated decryption, key wrapping, and hashing operations.")}</p>
         </div>
 
         <button
@@ -564,7 +557,7 @@ export const CryptoLabPage: React.FC = () => {
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <label className="block text-xs font-semibold uppercase tracking-wider text-[#657351] dark:text-[#A3B59E]">
-            {t("1. Select Cryptographic Algorithm")}
+            {t("Select Algorithm")}
           </label>
           <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#F5F2EB] dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10 w-fit">
             <button
@@ -1171,6 +1164,16 @@ export const CryptoLabPage: React.FC = () => {
                   />
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedAes((visible) => !visible)}
+                  className="text-xs font-medium text-[#657351] dark:text-[#A3B59E] hover:underline"
+                  aria-expanded={showAdvancedAes}
+                >
+                  {showAdvancedAes ? t('Hide advanced settings') : t('Advanced settings')}
+                </button>
+
+                {showAdvancedAes && <div className="space-y-4">
                 {/* 96-bit GCM Nonce Input */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -1220,12 +1223,37 @@ export const CryptoLabPage: React.FC = () => {
                     className="w-full px-3.5 py-2 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6]"
                   />
                 </div>
+                </div>}
               </div>
             )}
 
             {/* RSA-OAEP Controls */}
             {currentAlgo.id === 'rsa-oaep' && (
               <div className="space-y-3">
+                {operationMode === 'wrap' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-[#4A5D44] dark:text-[#CBD7C7]">
+                        {t('AES key to wrap (Base64)')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleGenerateFreshAesKey}
+                        className="text-[11px] font-mono text-[#1F2B1D] dark:text-[#CBD7C7] hover:underline"
+                      >
+                        {t('Generate New Key')}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={aesKeyInput}
+                      onChange={(event) => setAesKeyInput(event.target.value)}
+                      placeholder={t('Paste or generate a 256-bit AES key')}
+                      dir="ltr"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#FBF9F5] dark:bg-[#131D12] border border-[#243324]/15 dark:border-white/15 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#1F2B1D] dark:focus:ring-[#CBD7C7] text-[#1F2B1D] dark:text-[#F4EFE6]"
+                    />
+                  </div>
+                )}
                 <div className="p-3.5 rounded-2xl bg-[#F5F2EB] dark:bg-[#233522] border border-[#243324]/10 dark:border-white/10 text-xs text-[#4A5D44] dark:text-[#CBD7C7] space-y-1.5">
                   <div className="font-semibold text-[#1F2B1D] dark:text-[#F4EFE6] flex items-center justify-between">
                     <span>{t("Active RSA Key Pair")}</span>

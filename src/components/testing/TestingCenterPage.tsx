@@ -67,8 +67,6 @@ export const TestingCenterPage: React.FC = () => {
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Automated Testing Center")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Run 22 asserted scenarios (T-01 through T-22) covering round-trip behavior, fail-closed cryptographic negatives, envelope validation, and example phishing classifications.")}</p>
         </div>
 
         <button

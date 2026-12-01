@@ -18,13 +18,26 @@ import {
   FileCode,
   ArrowRight,
   ShieldAlert,
-  Database,
   Download,
   Upload,
 } from 'lucide-react';
 import { useSessionActivity } from '../../context/SessionContext';
 import { EncryptedRecord } from '../../types';
 import { base64ToBytes, bytesToBase64, decryptEncryptedEnvelope } from '../../utils/crypto';
+
+const MAX_VAULT_IMPORT_BYTES = 2 * 1024 * 1024;
+
+function validateVaultFile(file: File): void {
+  const isJsonName = file.name.toLowerCase().endsWith('.json');
+  const isJsonType = !file.type || file.type === 'application/json' || file.type === 'text/json';
+
+  if (!isJsonName || !isJsonType) {
+    throw new Error('Select a JSON vault export.');
+  }
+  if (file.size === 0 || file.size > MAX_VAULT_IMPORT_BYTES) {
+    throw new Error('Vault export must be between 1 byte and 2 MB.');
+  }
+}
 
 export const SecureVaultPage: React.FC = () => {
   const { t, formatNumber, localizeError } = useLanguage();
@@ -33,10 +46,9 @@ export const SecureVaultPage: React.FC = () => {
     deleteVaultRecord,
     updateVaultRecord,
     importVaultRecords,
-    clearPersistedVault,
+    clearVault,
     activeRsaKey,
     rsaKeyring,
-    storageBackend,
     incrementSessionOps,
     setActiveTab,
   } = useSessionActivity();
@@ -89,9 +101,13 @@ export const SecureVaultPage: React.FC = () => {
       setDecryptedPlaintextMap((prev) => ({ ...prev, [record.record_id]: displayText }));
       incrementSessionOps(1);
     } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      const authenticationFailed = message.startsWith('Authentication failed:');
       setDecryptionErrorMap((prev) => ({
         ...prev,
-        [record.record_id]: err instanceof Error ? err.message : 'Authentication failed: fail-closed rejection.',
+        [record.record_id]: record.status === 'Tampered (Simulated)' || authenticationFailed
+          ? 'Tampering detected: authentication failed, so the message was not decrypted.'
+          : message || 'Authentication failed: fail-closed rejection.',
       }));
     }
   };
@@ -142,12 +158,13 @@ export const SecureVaultPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      validateVaultFile(file);
       const parsed: unknown = JSON.parse(await file.text());
       const recordsArray = Array.isArray(parsed) ? parsed : [parsed];
       const importedCount = importVaultRecords(recordsArray);
       setVaultStatusBanner(
         importedCount > 0
-          ? t('Imported {{count}} encrypted envelope(s) into persistent storage.', {
+          ? t('Imported {{count}} encrypted envelope(s) into this session.', {
               count: formatNumber(importedCount),
             })
           : t('No new valid encrypted envelopes were found in the uploaded file.')
@@ -168,12 +185,10 @@ export const SecureVaultPage: React.FC = () => {
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-mono uppercase tracking-wider bg-[#1F2B1D]/10 dark:bg-white/10 text-[#1F2B1D] dark:text-[#F4EFE6]">
               {t("Encrypted Envelope Storage")}</span>
             <span className="text-xs font-mono text-[#657351] dark:text-[#A3B59E]">
-              {t('{{backend}} Persistent Storage', { backend: storageBackend })}</span>
+              {t('Session memory only')}</span>
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Secure Message Vault")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Inspect versioned cryptographic envelopes. Encrypted records persist locally in IndexedDB across browser refreshes; decrypted plaintext stays in active memory only.")}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
@@ -202,7 +217,7 @@ export const SecureVaultPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                clearPersistedVault();
+                clearVault();
                 setDecryptedPlaintextMap({});
               }}
               className="px-3.5 py-2.5 rounded-full text-xs font-medium bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-all flex items-center gap-1.5 cursor-pointer"
@@ -224,14 +239,14 @@ export const SecureVaultPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Persistent IndexedDB Storage Notice Banner */}
+      {/* Session-only storage notice */}
       <div className="p-4 sm:p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-950 dark:text-emerald-200 flex items-start gap-3 text-xs leading-relaxed">
-        <Database className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+        <ShieldCheck className="w-5 h-5 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
         <div className="space-y-1">
           <strong className="font-semibold block text-sm">
-            {t("Persistent Local Database Storage (IndexedDB)")}</strong>
+            {t("Session-only storage")}</strong>
           <p>
-            {t("Encrypted envelopes and your RSA keyring persist locally in your browser's IndexedDB database across refreshes. Only authenticated ciphertext, wrapped DEKs, nonces, and tags are saved—decrypted plaintext is never persisted to disk and appears only after RSA unwrap and AES-GCM verification succeed.")}</p>
+            {t("Encrypted envelopes, RSA keys, and AES keys stay only in active browser memory. Refreshing or closing this tab clears them; decrypted plaintext is never written to browser storage.")}</p>
         </div>
       </div>
 
@@ -411,8 +426,6 @@ export const SecureVaultPage: React.FC = () => {
           <Archive className="w-8 h-8 mx-auto text-[#657351] dark:text-[#A3B59E] opacity-50" />
           <h3 className="font-display text-lg text-[#1F2B1D] dark:text-[#F4EFE6]">
             {t("No encrypted records found")}</h3>
-          <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-sm mx-auto">
-            {t("Try adjusting your search filter or start a hybrid encryption workflow to add a real envelope to this session.")}</p>
         </div>
       )}
 

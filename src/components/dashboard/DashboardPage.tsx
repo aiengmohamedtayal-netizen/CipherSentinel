@@ -36,18 +36,10 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-10 max-w-7xl mx-auto pb-16">
       {/* Hero Welcome & Status Banner */}
-      <div className="relative overflow-hidden p-6 sm:p-10 rounded-[2.5rem] bg-gradient-to-br from-[#1F2B1D] to-[#131D12] text-[#F4EFE6] shadow-xl border border-white/10">
+      <div className="relative overflow-hidden p-6 sm:p-8 rounded-[2.5rem] bg-gradient-to-br from-[#1F2B1D] to-[#131D12] text-[#F4EFE6] shadow-xl border border-white/10">
         <div className="relative z-10 max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-mono bg-white/10 backdrop-blur-md border border-white/15 text-[#CBD7C7]">
-            <Shield className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{t("CipherSentinel Workbench • Frontend Application")}</span>
-          </div>
 
-          <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-light tracking-tight leading-[1.08]">
-            {t("AI-Assisted Secure Message Protection Workbench")}</h1>
-
-          <p className="text-sm sm:text-base text-[#CBD7C7] font-light leading-relaxed">
-            {t("A unified cybersecurity workspace combining classical educational ciphers, authenticated AES-256-GCM symmetric encryption, RSA-OAEP public-key transport, SHA-256 integrity verification, and AI phishing risk evaluation.")}</p>
+          <h1 className="font-display text-3xl sm:text-5xl lg:text-6xl font-light tracking-tight leading-[1.08]">{t("Security Workbench")}</h1>
 
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
@@ -90,8 +82,6 @@ export const DashboardPage: React.FC = () => {
           <div className="font-display text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-light">
             {formatNumber(sessionOperationsCount)}
           </div>
-          <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
-            {t("Real dynamic operations executed during active session")}</p>
         </div>
 
         {/* Metric 2: Supported Algorithms */}
@@ -106,8 +96,6 @@ export const DashboardPage: React.FC = () => {
           <div className="font-display text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-light">
             {formatNumber(SECURITY_METADATA.supportedAlgorithmCount)}
           </div>
-          <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
-            {t("Caesar, Vigenère, AES-GCM, RSA-OAEP, SHA-256")}</p>
         </div>
 
         {/* Metric 3: Active Key Status */}
@@ -140,8 +128,6 @@ export const DashboardPage: React.FC = () => {
           <div className="font-display text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-light">
             {formatNumber(vaultRecords.length)}
           </div>
-          <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
-            {t("Encrypted records in active tab memory only")}</p>
         </div>
       </div>
 
@@ -162,8 +148,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("Cryptography Laboratory")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Execute interactive encryption and decryption for Caesar, Vigenère, AES-256-GCM, and RSA-OAEP key wrapping.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>{t("Open Crypto Lab")}</span>
@@ -182,8 +166,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("AI Phishing Detection")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Client-side TF-IDF + Logistic Regression evaluator offering advisory risk bands; no independent accuracy metrics are available.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>{t("Analyze Messages")}</span>
@@ -202,8 +184,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("Hash & Integrity Verification")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Compute 64-character SHA-256 digests, verify against expected reference hashes, and demonstrate the live bit-level avalanche effect.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>{t("Verify Integrity")}</span>
@@ -222,8 +202,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("Secure Message Vault")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Inspect sealed encrypted envelopes, verify GCM authentication tags, test fail-closed tampering, and view plaintext upon authorization.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>{t('Open Vault ({{count}})', { count: formatNumber(vaultRecords.length) })}</span>
@@ -242,8 +220,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("Key Management Center")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Generate 3072-bit RSA-OAEP key pairs, inspect fingerprints, export public keys in PEM format, and manage 256-bit AES DEKs.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>{t("Manage Keys")}</span>
@@ -262,8 +238,6 @@ export const DashboardPage: React.FC = () => {
               </div>
               <h3 className="font-display text-xl text-[#1F2B1D] dark:text-[#F4EFE6] font-medium">
                 {t("Automated Testing Center")}</h3>
-              <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light leading-relaxed">
-                {t("Run the 22-test automated verification matrix (T-01 to T-22) covering classical, symmetric, asymmetric, integrity, and negative scenarios.")}</p>
             </div>
             <div className="flex items-center text-xs font-semibold text-[#1F2B1D] dark:text-[#CBD7C7] group-hover:translate-x-1 transition-transform">
               <span>

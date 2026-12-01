@@ -62,16 +62,7 @@ export const Navbar: React.FC = () => {
             <div className="p-2 rounded-2xl bg-[#1F2B1D] dark:bg-[#CBD7C7] text-white dark:text-[#1F2B1D] shadow-xs group-hover:scale-105 transition-transform">
               <Shield className="w-5 h-5" />
             </div>
-            <div className="flex flex-col">
-              <div className="flex items-center gap-2">
-                <span className="font-display text-lg sm:text-xl font-medium tracking-tight text-[#1F2B1D] dark:text-[#F4EFE6]">
-                  {t("CipherSentinel")}</span>
-                <span className="hidden sm:inline-block px-2 py-0.5 rounded-md text-[10px] font-mono uppercase bg-[#1F2B1D]/10 dark:bg-white/10 text-[#1F2B1D] dark:text-[#CBD7C7]">
-                  {t("Workbench")}</span>
-              </div>
-              <span className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E] -mt-0.5 hidden sm:block">
-                {t("AI-Assisted Message Security")}</span>
-            </div>
+              <span className="font-display text-lg sm:text-xl font-medium tracking-tight text-[#1F2B1D] dark:text-[#F4EFE6]">{t("CipherSentinel")}</span>
           </button>
 
           {/* Center: Desktop Navigation Bar with 7 Tabs */}

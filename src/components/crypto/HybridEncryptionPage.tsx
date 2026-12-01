@@ -159,8 +159,6 @@ export const HybridEncryptionPage: React.FC = () => {
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Encrypt, Archive & Verify")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Encrypt the message with a fresh AES data key, wrap that key to the active RSA public key, then verify and decrypt the versioned envelope.")}</p>
         </div>
         <button
           type="button"
@@ -177,7 +175,6 @@ export const HybridEncryptionPage: React.FC = () => {
             <div className="p-2 rounded-xl bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#CBD7C7]"><Lock className="w-5 h-5" /></div>
             <div>
               <h2 className="font-display text-lg font-medium text-[#1F2B1D] dark:text-[#F4EFE6]">{t("Encrypt a message")}</h2>
-              <p className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">{t("Private content is encrypted; the vault label stays generic.")}</p>
             </div>
           </div>
 
@@ -206,7 +203,6 @@ export const HybridEncryptionPage: React.FC = () => {
             <div className="p-2 rounded-xl bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#CBD7C7]"><Unlock className="w-5 h-5" /></div>
             <div>
               <h2 className="font-display text-lg font-medium text-[#1F2B1D] dark:text-[#F4EFE6]">{t("Decrypt an envelope")}</h2>
-              <p className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">{t("Requires the matching active private key and valid authentication tag.")}</p>
             </div>
           </div>
 

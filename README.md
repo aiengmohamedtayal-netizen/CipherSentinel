@@ -1,6 +1,6 @@
 # CipherSentinel
 
-CipherSentinel is a **frontend-only security education web application** built with React, TypeScript, and Vite. It demonstrates classical ciphers, browser Web Crypto API operations, an in-browser phishing-risk classifier, and a session-only hybrid-encryption vault. It operates with zero backend requirements, no database dependencies, and no remote AI inference services.
+CipherSentinel is a **frontend-only security education web application** built with React, TypeScript, and Vite. It demonstrates classical ciphers, browser Web Crypto API operations, an in-browser phishing-risk classifier, and a session-only hybrid-encryption vault. It has no runtime API keys, database dependencies, or remote AI inference services.
 
 The application is an academic demonstration workbench for computer security and cryptography. It is not a production messaging service or a replacement for managed key custody.
 
@@ -20,13 +20,13 @@ The **Launch Hybrid Workflow** control in Crypto Lab and **Secure & Archive in V
 
 ## Data and Key Lifecycle
 
-Vault records, active keys, staged AI messages, and decrypted output are held in React state in the current tab. CipherSentinel does not write these values to `localStorage`, `sessionStorage`, cookies, or a database. Refreshing or closing the tab loses the current records and active keys. Generating a replacement RSA key also makes records encrypted to the previous key undecryptable. An exported private key is encrypted as a file, but the current UI does not import an export to restore keys or recover old vault records.
+Vault records, active keys, staged AI messages, and decrypted output are held in React state in the current tab. CipherSentinel does not write cryptographic keys or vault data to `localStorage`, `sessionStorage`, IndexedDB, cookies, or a database. Refreshing or closing the tab loses the current records and active keys. Generating a replacement RSA key also makes records encrypted to the previous key undecryptable. An exported private key can be imported during a later session to recover archived vault records.
 
 The Key Manager exposes the active AES key for inspection and allows encrypted private-key export. Browser memory, visible keys, clipboard contents, and page scripts are not production-grade key custody. Use synthetic messages and keys only.
 
 New hybrid messages use a versioned envelope with a generic visible subject (`"Encrypted message"`). The actual subject and body are encoded into the encrypted payload; they are not stored in clear text fields in the envelope metadata. Envelope decryption rejects malformed structures, wrong keys, modified AAD, ciphertext, or authentication tags. The maximum encrypted payload is 128 KiB.
 
-The private-key export uses PBKDF2-HMAC-SHA-256 with 100,000 iterations, a random 16-byte salt, and AES-256-GCM with a random 12-byte nonce and 128-bit tag. New exports use the v2 envelope format, which authenticates the export metadata as AAD. The decryption helper retains bounded v1-format compatibility; v1 does not authenticate its metadata as AAD. Export passphrases must be at least 12 characters. This export feature is educational and the UI does not provide an active-key import/recovery workflow.
+The private-key export uses PBKDF2-HMAC-SHA-256 with 100,000 iterations, a random 16-byte salt, and AES-256-GCM with a random 12-byte nonce and 128-bit tag. New exports use the v2 envelope format, which authenticates the export metadata as AAD. The decryption helper retains bounded v1-format compatibility; v1 does not authenticate its metadata as AAD. Export passphrases must be at least 12 characters. The UI can import an encrypted private-key export to restore a key for the active session.
 
 ## AI Model and Limitations
 
@@ -72,7 +72,7 @@ Open `http://127.0.0.1:3000`.
 
 ```bash
 npm run lint   # TypeScript compilation check (tsc --noEmit)
-npm test       # Node test runner; executes 62 tests across 12 suites (T-01 to T-22 matrix, Caesar validation, AI vectorizer, and 8 Classical Ciphers)
+npm test       # Node test runner; executes 64 tests across 13 suites
 npm run build  # Production static bundle generated in dist/
 ```
 
@@ -81,6 +81,12 @@ The Testing Center inside the web application executes the same T-01 through T-2
 ## Static Deployment
 
 `npm run build` creates a production static frontend in `dist/`. No server, database, runtime API, or environment variables are required. Host the contents of `dist/` at the site root and serve them over HTTPS so browser Web Crypto APIs remain active. The application uses in-memory tab navigation rather than URL routes, so root deployment does not require SPA route rewrites.
+
+For Cloudflare Workers Static Assets, authenticate with Wrangler once and run:
+
+```bash
+npm run deploy
+```
 
 For a local production preview, run:
 

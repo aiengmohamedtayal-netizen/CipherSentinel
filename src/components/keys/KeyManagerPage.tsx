@@ -30,6 +30,20 @@ import {
   EncryptedPrivateKeyEnvelope,
 } from '../../utils/crypto';
 
+const MAX_KEY_IMPORT_BYTES = 512 * 1024;
+
+function validateEncryptedKeyFile(file: File): void {
+  const isJsonName = file.name.toLowerCase().endsWith('.json');
+  const isJsonType = !file.type || file.type === 'application/json' || file.type === 'text/json';
+
+  if (!isJsonName || !isJsonType) {
+    throw new Error('Select a JSON encrypted private-key export.');
+  }
+  if (file.size === 0 || file.size > MAX_KEY_IMPORT_BYTES) {
+    throw new Error('Encrypted private-key export must be between 1 byte and 512 KB.');
+  }
+}
+
 export const KeyManagerPage: React.FC = () => {
   const { t, formatNumber, localizeError } = useLanguage();
   const {
@@ -41,8 +55,7 @@ export const KeyManagerPage: React.FC = () => {
     generateNewRsaKey,
     activeAesKeyB64,
     generateNewAesKey,
-    resetAllPersistedData,
-    storageBackend,
+    resetSession,
     incrementSessionOps,
     setActiveTab,
   } = useSessionActivity();
@@ -161,6 +174,7 @@ export const KeyManagerPage: React.FC = () => {
     setImportError(null);
     setImportSuccessMessage(null);
     try {
+      validateEncryptedKeyFile(file);
       const content = await file.text();
       setImportJsonText(content);
     } catch {
@@ -188,7 +202,7 @@ export const KeyManagerPage: React.FC = () => {
       );
       importRsaKeyPair(restoredKeyPair);
       setImportSuccessMessage(
-        t('Restored RSA key {{keyId}} and added it to your persistent keyring.', {
+        t('Restored RSA key {{keyId}} for this browser session.', {
           keyId: restoredKeyPair.keyId,
         })
       );
@@ -218,8 +232,6 @@ export const KeyManagerPage: React.FC = () => {
           </div>
           <h1 className="font-display text-3xl sm:text-4xl text-[#1F2B1D] dark:text-[#F4EFE6] font-normal tracking-tight">
             {t("Cryptographic Key Management")}</h1>
-          <p className="text-sm sm:text-base text-[#4A5D44] dark:text-[#CBD7C7] font-light max-w-2xl">
-            {t("Generate and manage asymmetric RSA-3072 key pairs for DEK wrapping and export private keys using authenticated PBKDF2 + AES-256-GCM password protection.")}</p>
         </div>
 
         <button
@@ -324,8 +336,6 @@ export const KeyManagerPage: React.FC = () => {
                   <label className="text-xs font-semibold uppercase tracking-wider text-[#1F2B1D] dark:text-[#F4EFE6]">
                     {t("Password-Based Private Key Export (PKCS#8 + PBKDF2 + AES-GCM)")}</label>
                 </div>
-                <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
-                  {t("A simple toggle is not cryptographic protection. Private keys are encrypted using a 256-bit AES key derived from your passphrase via PBKDF2 (100,000 iterations, SHA-256, 16-byte random salt).")}</p>
               </div>
 
               {/* Passphrase Input & Action */}
@@ -443,8 +453,6 @@ export const KeyManagerPage: React.FC = () => {
                     <label className="text-xs font-semibold uppercase tracking-wider text-[#1F2B1D] dark:text-[#F4EFE6]">
                       {t("Import & Restore Encrypted Private Key")}</label>
                   </div>
-                  <p className="text-xs text-[#4A5D44] dark:text-[#CBD7C7] font-light">
-                    {t("Upload a previously exported .json key envelope or paste its JSON below with your passphrase to restore the key pair and decrypt archived vault envelopes.")}</p>
                 </div>
 
                 <label className="px-3.5 py-2 rounded-xl text-xs font-medium bg-[#F5F2EB] dark:bg-[#233522] text-[#1F2B1D] dark:text-[#F4EFE6] border border-[#243324]/10 dark:border-white/10 hover:bg-[#eae5da] dark:hover:bg-[#2e422c] transition-all cursor-pointer flex items-center gap-1.5 shrink-0">
@@ -556,7 +564,7 @@ export const KeyManagerPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Persistent RSA Keyring Card */}
+          {/* Session RSA Keyring Card */}
           <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-[#1A2619] border border-[#243324]/10 dark:border-white/10 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-[#243324]/10 dark:border-white/10 pb-4">
               <div className="flex items-center gap-2.5">
@@ -565,17 +573,17 @@ export const KeyManagerPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-display text-base font-medium text-[#1F2B1D] dark:text-[#F4EFE6]">
-                    {t('Persistent RSA Keyring ({{count}})', { count: formatNumber(rsaKeyring.length) })}</h3>
+                    {t('Session RSA Keyring ({{count}})', { count: formatNumber(rsaKeyring.length) })}</h3>
                   <span className="text-[11px] font-mono text-[#657351] dark:text-[#A3B59E]">
-                    {t('Storage: {{backend}} • Survives Refresh', { backend: storageBackend })}</span>
+                    {t('Memory only • cleared on refresh')}</span>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => resetAllPersistedData()}
+                onClick={() => resetSession()}
                 className="text-xs font-mono text-rose-700 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
-                title={t("Clear stored vault and regenerate fresh keys")}
+                title={t("Clear this session and regenerate fresh keys")}
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t("Reset All")}</span>
@@ -662,7 +670,7 @@ export const KeyManagerPage: React.FC = () => {
             <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-950 dark:text-emerald-200 text-[11px] flex items-start gap-2">
               <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <span>
-                <strong>{t("Local persistence & key recovery:")}</strong> {t("Keys and encrypted vault envelopes persist locally in your browser's IndexedDB database across refreshes. All generated and imported RSA keys remain in your keyring, allowing you to decrypt older vault envelopes anytime or restore keys from encrypted .json backups.")}</span>
+                <strong>{t("Session-only key handling:")}</strong> {t("Private keys, AES keys, and vault envelopes remain only in active browser memory and are cleared on refresh or tab close. Export encrypted private-key backups before ending a session if you need to recover archived envelopes later.")}</span>
             </div>
           </div>
         </div>

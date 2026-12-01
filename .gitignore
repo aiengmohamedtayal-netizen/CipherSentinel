@@ -23,3 +23,5 @@ ehthumbs.db
 .wrangler
 .dev.vars*
 !.dev.vars.example
+scripts/__pycache__/
+deliverables/

@@ -7,15 +7,6 @@ import {
   validateEncryptedEnvelope,
 } from '../utils/crypto';
 import { executeSecurityTestSuite } from '../utils/securityTestSuite';
-import {
-  loadPersistedData,
-  saveVaultRecords,
-  saveRsaKeyring,
-  saveAppState,
-  clearVaultRecordsStore,
-  clearAllPersistedData,
-  isIndexedDbAvailable,
-} from '../utils/storage';
 
 interface SessionContextType {
   activeTab: NavigationTab;
@@ -37,10 +28,8 @@ interface SessionContextType {
   importVaultRecords: (records: unknown[]) => number;
   deleteVaultRecord: (recordId: string) => void;
   updateVaultRecord: (record: EncryptedRecord) => void;
-  clearPersistedVault: () => Promise<void>;
-  resetAllPersistedData: () => Promise<void>;
-  isStorageHydrated: boolean;
-  storageBackend: 'IndexedDB' | 'Memory';
+  clearVault: () => void;
+  resetSession: () => Promise<void>;
   testCases: TestCase[];
   runAllTests: () => Promise<void>;
   isTestingInProgress: boolean;
@@ -56,57 +45,28 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Primary navigation: Default directly to 'crypto-lab'
   const [activeTab, setActiveTab] = useState<NavigationTab>('crypto-lab');
 
-  // Cryptographic Keys State (Persisted in IndexedDB keyring)
+  // Key material is deliberately session-only. Persisting extractable private
+  // keys or DEKs in browser storage would expose them to same-origin script.
   const [rsaKeyring, setRsaKeyring] = useState<ActiveRsaKeyPair[]>([]);
   const [activeRsaKey, setActiveRsaKey] = useState<ActiveRsaKeyPair | null>(null);
   const [activeAesKeyB64, setActiveAesKeyB64] = useState<string>('');
 
-  // Operations & Persistence State
+  // Operations and encrypted envelopes remain in current-tab memory only.
   const [sessionOperationsCount, setSessionOperationsCount] = useState<number>(0);
   const [vaultRecords, setVaultRecords] = useState<EncryptedRecord[]>(INITIAL_VAULT_RECORDS);
-  const [isStorageHydrated, setIsStorageHydrated] = useState<boolean>(false);
-  const [storageBackend, setStorageBackend] = useState<'IndexedDB' | 'Memory'>(() =>
-    isIndexedDbAvailable() ? 'IndexedDB' : 'Memory'
-  );
 
   const [testCases, setTestCases] = useState<TestCase[]>(INITIAL_SECURITY_TEST_CASES);
   const [isTestingInProgress, setIsTestingInProgress] = useState<boolean>(false);
   const [lastTestRunTimestamp, setLastTestRunTimestamp] = useState<string | null>(null);
   const [stagedMessage, setStagedMessage] = useState<{ subject: string; body: string } | null>(null);
 
-  // Hydrate persistent IndexedDB state on start, generating initial keys only when empty
+  // Generate an initial in-memory key pair for this browser tab.
   useEffect(() => {
     let cancelled = false;
 
-    async function hydrate() {
-      const persisted = await loadPersistedData();
-      if (cancelled) return;
-
-      setStorageBackend(persisted.backend);
-      if (persisted.vaultRecords.length > 0) {
-        setVaultRecords(persisted.vaultRecords);
-      }
-      if (persisted.sessionOperationsCount > 0) {
-        setSessionOperationsCount(persisted.sessionOperationsCount);
-      }
-
-      if (persisted.activeAesKeyB64) {
-        setActiveAesKeyB64(persisted.activeAesKeyB64);
-      } else {
-        const { keyB64 } = generateRandomAesKey();
-        setActiveAesKeyB64(keyB64);
-      }
-
-      if (persisted.rsaKeyring.length > 0) {
-        setRsaKeyring(persisted.rsaKeyring);
-        const preferred =
-          persisted.rsaKeyring.find((k) => k.keyId === persisted.activeRsaKeyId) ??
-          persisted.rsaKeyring[0];
-        setActiveRsaKey(preferred);
-        setIsStorageHydrated(true);
-        return;
-      }
-
+    async function initializeSession() {
+      const { keyB64 } = generateRandomAesKey();
+      setActiveAesKeyB64(keyB64);
       try {
         const keyPair = await generateRsaKeyPair(3072);
         if (cancelled) return;
@@ -122,46 +82,14 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setActiveRsaKey(initialKey);
       } catch (err) {
         console.warn('Initial RSA key generation note:', err);
-      } finally {
-        if (!cancelled) {
-          setIsStorageHydrated(true);
-        }
       }
     }
 
-    hydrate();
+    initializeSession();
     return () => {
       cancelled = true;
     };
   }, []);
-
-  // Persist vault records to IndexedDB
-  useEffect(() => {
-    if (!isStorageHydrated) return;
-    saveVaultRecords(vaultRecords).catch((err) => {
-      console.warn('Unable to persist vault records:', err);
-    });
-  }, [vaultRecords, isStorageHydrated]);
-
-  // Persist RSA keyring to IndexedDB
-  useEffect(() => {
-    if (!isStorageHydrated) return;
-    saveRsaKeyring(rsaKeyring).catch((err) => {
-      console.warn('Unable to persist RSA keyring:', err);
-    });
-  }, [rsaKeyring, isStorageHydrated]);
-
-  // Persist active key pointers & session counter to IndexedDB
-  useEffect(() => {
-    if (!isStorageHydrated) return;
-    saveAppState({
-      activeRsaKeyId: activeRsaKey?.keyId ?? null,
-      activeAesKeyB64,
-      sessionOperationsCount,
-    }).catch((err) => {
-      console.warn('Unable to persist application state:', err);
-    });
-  }, [activeRsaKey, activeAesKeyB64, sessionOperationsCount, isStorageHydrated]);
 
   const generateNewRsaKey = async (): Promise<ActiveRsaKeyPair> => {
     const keyPair = await generateRsaKeyPair(3072);
@@ -250,13 +178,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setVaultRecords((prev) => prev.map((r) => (r.record_id === record.record_id ? record : r)));
   };
 
-  const clearPersistedVault = async () => {
+  const clearVault = () => {
     setVaultRecords([]);
-    await clearVaultRecordsStore();
   };
 
-  const resetAllPersistedData = async () => {
-    await clearAllPersistedData();
+  const resetSession = async () => {
     setVaultRecords([]);
     setSessionOperationsCount(0);
     const { keyB64 } = generateRandomAesKey();
@@ -315,10 +241,8 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         importVaultRecords,
         deleteVaultRecord,
         updateVaultRecord,
-        clearPersistedVault,
-        resetAllPersistedData,
-        isStorageHydrated,
-        storageBackend,
+        clearVault,
+        resetSession,
         testCases,
         runAllTests,
         isTestingInProgress,
